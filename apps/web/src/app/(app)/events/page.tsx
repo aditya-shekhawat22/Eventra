@@ -5,7 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { CountrySelect, DateCell, DateRangeFields, Freshness, OrganiserSelect, RecordFlags, SavedViews, SectorSelect, useSectors } from "@/components/domain";
+import { ComingSoonInline } from "@/components/coming-soon";
 import { EventCalendar, type EventRow } from "@/components/events";
+import { adaptEventRow } from "@/lib/adapters";
+import { useLiveFeatures } from "@/lib/features";
 import { useToast } from "@/components/toast";
 import {
   Button, Card, Dialog, EmptyState, Field, FilterBar, Input, Notice, PageHeader, Pager, QueryState, Select, Table, Td, Th, cx,
@@ -32,7 +35,12 @@ export default function EventsPage() {
   const filterKey = JSON.stringify(filters);
   useEffect(() => pager.reset(), [filterKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const calendar = view === "calendar";
-  const q = useWsQuery<EventRow[]>("/events", { ...filters, cursor: calendar ? "" : pager.cursor, limit: calendar ? 500 : 25 });
+  const live = useLiveFeatures();
+  const full = live.has("events.full");
+  const canCompare = live.has("events.compare");
+  const q = useWsQuery<EventRow[]>("/events", full
+    ? { ...filters, cursor: calendar ? "" : pager.cursor, limit: calendar ? 500 : 25 }
+    : { q: filters.q, country: filters.country, cursor: calendar ? "" : pager.cursor, limit: calendar ? 100 : 25 });
   const [selected, setSelected] = useState<string[]>([]);
   const create = useDisclosure();
   const [exporting, setExporting] = useState(false);
@@ -44,23 +52,24 @@ export default function EventsPage() {
       <PageHeader title="Global exhibition database" subtitle="Canonical events and their editions, with verification and freshness."
         crumbs={[{ label: "Market" }, { label: "Events" }]}
         actions={<>
-          <Button icon={<GitCompare className="h-4 w-4" />} disabled={selected.length < 2}
+          {canCompare && <Button icon={<GitCompare className="h-4 w-4" />} disabled={selected.length < 2}
             title={selected.length < 2 ? "Select 2–4 events to compare" : undefined}
-            onClick={() => router.push(`/events/compare?ids=${selected.join(",")}`)}>Compare{selected.length ? ` (${selected.length})` : ""}</Button>
-          <Button icon={<Download className="h-4 w-4" />} loading={exporting} onClick={async () => {
+            onClick={() => router.push(`/events/compare?ids=${selected.join(",")}`)}>Compare{selected.length ? ` (${selected.length})` : ""}</Button>}
+          {live.has("events.export") && <Button icon={<Download className="h-4 w-4" />} loading={exporting} onClick={async () => {
             setExporting(true);
             try { await download(wsPath(slug, "/events/export.csv"), "events.csv", filters); }
             catch (e) { toast.error("Export failed", (e as Error).message); }
             finally { setExporting(false); }
-          }}>Export CSV</Button>
-          {can("import") && <Link href="/events/import" className="inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-white px-4 text-body font-medium hover:bg-canvas focus-ring"><Upload className="h-4 w-4" />Import CSV</Link>}
-          {can("write") && <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={create.onOpen}>New event</Button>}
+          }}>Export CSV</Button>}
+          {can("import") && live.has("events.import") && <Link href="/events/import" className="inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-white px-4 text-body font-medium hover:bg-canvas focus-ring"><Upload className="h-4 w-4" />Import CSV</Link>}
+          {can("write") && live.has("events.create") && <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={create.onOpen}>New event</Button>}
         </>} />
 
       <FilterBar onReset={() => { reset(); setSearch(""); }}>
         <Field label="Search" htmlFor="ev-q"><Input id="ev-q" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, alias, city…" className="w-56" /></Field>
-        <SectorSelect value={f.sector} onChange={(sector) => setF({ sector })} />
         <CountrySelect value={f.country} onChange={(country) => setF({ country })} />
+        {!full && <div className="self-center"><ComingSoonInline compact label="Sector, organiser, status, verification and date filters" /></div>}
+        {full && <><SectorSelect value={f.sector} onChange={(sector) => setF({ sector })} />
         <OrganiserSelect value={f.organiser} onChange={(organiser) => setF({ organiser })} />
         <Field label="Status" htmlFor="ev-status">
           <Select id="ev-status" value={f.status} onChange={(e) => setF({ status: e.target.value })}>
@@ -74,7 +83,7 @@ export default function EventsPage() {
           </Select>
         </Field>
         <DateRangeFields from={f.from} to={f.to} onChange={setF} idPrefix="ev" />
-        <SavedViews module="events" current={filters} onApply={(v) => setF({ ...DEFAULTS, ...v })} />
+        <SavedViews module="events" current={filters} onApply={(v) => setF({ ...DEFAULTS, ...v })} /></>}
       </FilterBar>
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -94,20 +103,20 @@ export default function EventsPage() {
           empty={<EmptyState illustration="search" title="No events match"
             body={Object.values(filters).some(Boolean) ? "Try clearing filters or widening the date range." : "Import a CSV or add your first event to get started."}
             action={can("import") ? <Link href="/events/import" className="link">Import events</Link> : undefined} />}>
-          {(d) => calendar ? <EventCalendar rows={d.data} /> : (
+          {(raw) => { const d = { ...raw, data: raw.data.map(adaptEventRow) as EventRow[] }; return calendar ? <EventCalendar rows={d.data} /> : (
             <>
               <Table caption="Events">
                 <thead><tr>
-                  <Th className="w-10"><span className="sr-only">Select</span></Th>
+                  {canCompare && <Th className="w-10"><span className="sr-only">Select</span></Th>}
                   <Th>Event</Th><Th>Dates</Th><Th>Location</Th><Th>Organiser</Th><Th>Sector</Th><Th>Status</Th><Th>Freshness</Th>
                 </tr></thead>
                 <tbody>
                   {d.data.map((r) => (
                     <tr key={r.edition_id ?? r.id} className="cursor-pointer hover:bg-canvas/60" onClick={() => router.push(href(r))}>
-                      <Td onClick={(e: any) => e.stopPropagation()}>
+                      {canCompare && <Td onClick={(e: any) => e.stopPropagation()}>
                         <input type="checkbox" aria-label={`Select ${r.name} for comparison`} className="h-4 w-4 accent-teal focus-ring"
                           checked={selected.includes(r.id)} disabled={!selected.includes(r.id) && selected.length >= 4} onChange={() => toggle(r.id)} />
-                      </Td>
+                      </Td>}
                       <Td>
                         <Link href={href(r)} className="font-medium text-ink hover:underline focus-ring rounded" onClick={(e) => e.stopPropagation()}>{r.name}</Link>
                         {r.edition_label && <p className="text-label text-muted">{r.edition_label}</p>}
@@ -124,7 +133,7 @@ export default function EventsPage() {
               </Table>
               <Pager pager={pager} nextCursor={d.meta?.next_cursor} total={d.meta?.total} shown={d.data.length} />
             </>
-          )}
+          ); }}
         </QueryState>
       </Card>
       <CreateEventDialog open={create.open} onClose={create.onClose} onCreated={(id) => { toast.ok("Event created", "It stays unverified until reviewed."); router.push(`/events/${id}`); }} />

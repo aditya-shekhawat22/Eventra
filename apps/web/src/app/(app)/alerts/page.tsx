@@ -4,10 +4,12 @@ import { CheckCheck, Eye, Pencil, Plus, Trash2, Users, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { DateCell, EvidenceList, useOrganiserOptions, useSectors, type EvidenceRef } from "@/components/domain";
+import { ComingSoonInline } from "@/components/coming-soon";
 import { useToast } from "@/components/toast";
+import { useFeature } from "@/lib/features";
 import {
   Badge, Button, Card, CardHeader, Checkbox, ConfirmDialog, Dialog, Drawer, EmptyState, Field, FilterBar, Input, KeyValue, Notice, PageHeader,
-  Pager, QueryState, Select, Spinner, StatusBadge, Tabs, Toggle, cx, useCursorPager, useDisclosure,
+  Pager, QueryState, Select, Spinner, StatusBadge, Tabs, Toggle, cx, useCursorPager,
 } from "@/components/ui";
 import { request, wsPath } from "@/lib/api";
 import { COUNTRY_OPTIONS, countryName } from "@/lib/countries";
@@ -33,27 +35,34 @@ export default function AlertsPage() {
   const tab = (f.tab || "unread") as Tab;
   const summary = useWsQuery<{ unread: number; read: number; dismissed: number; watchlists: number }>("/alerts/summary");
   const s = summary.data?.data;
+  const full = useFeature("alerts.full");
   return (
     <>
       <PageHeader title="Alerts & watchlists" subtitle="In-app notifications for material changes that match your watchlists." crumbs={[{ label: "Monitoring" }, { label: "Alerts" }]} />
       <Tabs<Tab> className="mb-4" value={tab} onChange={(t) => setF({ tab: t })} tabs={[
-        { id: "unread", label: "Unread", count: s?.unread }, { id: "read", label: "Read", count: s?.read }, { id: "dismissed", label: "Dismissed", count: s?.dismissed },
+        { id: "unread", label: "Unread", count: s?.unread }, { id: "read", label: full ? "Read" : "All", count: s?.read },
+        ...(full ? [{ id: "dismissed" as Tab, label: "Dismissed", count: s?.dismissed }] : []),
         { id: "watchlists", label: "Watchlists", count: s?.watchlists }, { id: "digest", label: "Weekly digest" },
       ]} />
-      {(tab === "unread" || tab === "read" || tab === "dismissed") && <AlertList state={tab} severity={f.severity} type={f.type} setF={setF} focus={f.focus} />}
-      {tab === "watchlists" && <Watchlists />}
-      {tab === "digest" && <Digest />}
+      {(tab === "unread" || tab === "read" || tab === "dismissed") && <AlertList legacy={!full} state={tab} severity={f.severity} type={f.type} setF={setF} focus={f.focus} />}
+      {tab === "watchlists" && (full ? <Watchlists /> : <ComingSoonInline label="Personal and shared watchlists with matching-event preview" />)}
+      {tab === "digest" && (full ? <Digest /> : <ComingSoonInline label="Weekly digest and delivery preferences" />)}
     </>
   );
 }
 
-function AlertList({ state, severity, type, setF, focus }: { state: string; severity: string; type: string; setF: (p: any) => void; focus: string }) {
+function AlertList({ state, severity, type, setF, focus, legacy }: { state: string; severity: string; type: string; setF: (p: any) => void; focus: string; legacy: boolean }) {
   const toast = useToast();
   const { slug } = useSession();
   const qc = useQueryClient();
   const pager = useCursorPager();
   useEffect(() => pager.reset(), [state, severity, type]); // eslint-disable-line react-hooks/exhaustive-deps
-  const q = useWsQuery<AlertT[]>("/alerts", { state, severity, type, cursor: pager.cursor, limit: 25 });
+  const q = useWsQuery<AlertT[]>("/alerts", legacy ? { state: state === "unread" ? "unread" : "all", cursor: pager.cursor, limit: 25 } : { state, severity, type, cursor: pager.cursor, limit: 25 });
+  const [legacyOpen, setLegacyOpen] = useState<AlertT | null>(null);
+  const markReadLegacy = async (ids: string[]) => {
+    for (const id of ids) await request(wsPath(slug, `/alerts/${id}/read`), { method: "POST", body: {} });
+    void qc.invalidateQueries({ queryKey: ["ws", slug] });
+  };
   const [sel, setSel] = useState<string[]>([]);
   useEffect(() => setSel([]), [state, severity, type, pager.cursor]);
   const [open, setOpen] = useState<string | null>(focus || null);
@@ -62,6 +71,11 @@ function AlertList({ state, severity, type, setF, focus }: { state: string; seve
   const all = rows.length > 0 && rows.every((r) => sel.includes(r.id));
 
   const openAlert = async (a: AlertT) => {
+    if (legacy) {
+      setLegacyOpen(a);
+      if (!a.read_at) { try { await markReadLegacy([a.id]); } catch { /* non-fatal */ } }
+      return;
+    }
     setOpen(a.id);
     if (!a.read_at && state === "unread") {
       try { await request(wsPath(slug, `/alerts/${a.id}`), { method: "PATCH", body: { read: true } }); void qc.invalidateQueries({ queryKey: ["ws", slug] }); } catch { /* non-fatal */ }
@@ -70,20 +84,23 @@ function AlertList({ state, severity, type, setF, focus }: { state: string; seve
 
   return (
     <>
-      <FilterBar onReset={() => setF({ severity: "", type: "" })}>
+      {legacy ? <div className="mb-4"><ComingSoonInline label="Severity and type filters, dismiss, and evidence details" /></div> : <FilterBar onReset={() => setF({ severity: "", type: "" })}>
         <Field label="Severity" htmlFor="al-sev"><Select id="al-sev" value={severity} onChange={(e) => setF({ severity: e.target.value })}>
           <option value="">Any</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></Select></Field>
         <Field label="Type" htmlFor="al-type"><Select id="al-type" value={type} onChange={(e) => setF({ type: e.target.value })}>
           <option value="">Any</option>{CHANGE_TYPES.map((t) => <option key={t} value={t}>{titleCase(t)}</option>)}</Select></Field>
-      </FilterBar>
+      </FilterBar>}
       <Card>
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
           <Checkbox label={<span className="text-label">Select all on page</span>} checked={all} onChange={() => setSel(all ? [] : rows.map((r) => r.id))} disabled={!rows.length} />
           {sel.length > 0 && <>
             <span className="text-label text-muted">{sel.length} selected</span>
-            {state !== "read" && <Button size="sm" icon={<CheckCheck className="h-4 w-4" />} loading={bulk.isPending} onClick={() => bulk.mutate({ ids: sel, action: "read" })}>Mark read</Button>}
-            {state === "read" && <Button size="sm" loading={bulk.isPending} onClick={() => bulk.mutate({ ids: sel, action: "unread" })}>Mark unread</Button>}
-            {state !== "dismissed" && <Button size="sm" icon={<X className="h-4 w-4" />} loading={bulk.isPending} onClick={() => bulk.mutate({ ids: sel, action: "dismiss" })}>Dismiss</Button>}
+            {legacy && <Button size="sm" icon={<CheckCheck className="h-4 w-4" />} onClick={async () => {
+              try { await markReadLegacy(sel); toast.ok(`${sel.length} alert(s) marked read`); setSel([]); } catch (e) { toast.error("Couldn't mark read", (e as Error).message); }
+            }}>Mark read</Button>}
+            {!legacy && state !== "read" && <Button size="sm" icon={<CheckCheck className="h-4 w-4" />} loading={bulk.isPending} onClick={() => bulk.mutate({ ids: sel, action: "read" })}>Mark read</Button>}
+            {!legacy && state === "read" && <Button size="sm" loading={bulk.isPending} onClick={() => bulk.mutate({ ids: sel, action: "unread" })}>Mark unread</Button>}
+            {!legacy && state !== "dismissed" && <Button size="sm" icon={<X className="h-4 w-4" />} loading={bulk.isPending} onClick={() => bulk.mutate({ ids: sel, action: "dismiss" })}>Dismiss</Button>}
           </>}
         </div>
         <QueryState q={q} isEmpty={(d) => d.data.length === 0}
@@ -108,7 +125,18 @@ function AlertList({ state, severity, type, setF, focus }: { state: string; seve
           </>)}
         </QueryState>
       </Card>
-      <AlertDrawer id={open} onClose={() => { setOpen(null); if (focus) setF({ focus: "" }); }} />
+      {!legacy && <AlertDrawer id={open} onClose={() => { setOpen(null); if (focus) setF({ focus: "" }); }} />}
+      <Drawer open={!!legacyOpen} onClose={() => setLegacyOpen(null)} title="Alert details">
+        {legacyOpen && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-2"><StatusBadge status={legacyOpen.severity} /><Badge>{titleCase(legacyOpen.type)}</Badge></div>
+            <h3 className="text-[16px] font-semibold">{legacyOpen.title}</h3>
+            {legacyOpen.body && <p className="text-body text-ink-soft">{legacyOpen.body}</p>}
+            <p className="text-label text-muted">{dateTime(legacyOpen.created_at)}</p>
+            <ComingSoonInline label="Change details and evidence" />
+          </div>
+        )}
+      </Drawer>
     </>
   );
 }

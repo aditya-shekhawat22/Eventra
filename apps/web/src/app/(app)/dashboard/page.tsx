@@ -4,10 +4,13 @@ import { AlertTriangle, CalendarClock, CalendarRange, Database, Gauge, Users } f
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BarViz, ChartCard, Kpi, LineViz } from "@/components/charts";
+import { ComingSoonInline } from "@/components/coming-soon";
 import { CountrySelect, DateCell, DateRangeFields, OrganiserSelect, SavedViews, SectorSelect } from "@/components/domain";
 import { Card, CardHeader, EmptyState, FilterBar, Notice, PageHeader, QueryState, Skeleton, StatusBadge, Table, Td, Th } from "@/components/ui";
 import { countryName } from "@/lib/countries";
 import { num, pct, relTime, titleCase } from "@/lib/format";
+import { adaptDashboard } from "@/lib/adapters";
+import { useFeature } from "@/lib/features";
 import { useUrlFilters, useWsQuery } from "@/lib/hooks";
 
 type Dashboard = {
@@ -33,7 +36,8 @@ function KpiSkeleton() {
 export default function DashboardPage() {
   const router = useRouter();
   const [f, setF, reset] = useUrlFilters(DEFAULTS);
-  const q = useWsQuery<Dashboard>("/dashboard", f);
+  const full = useFeature("dashboard.full");
+  const q = useWsQuery<Dashboard>("/dashboard", full ? f : undefined);
   const params = (extra: Record<string, string> = {}) =>
     new URLSearchParams(Object.entries({ ...f, ...extra }).filter(([, v]) => v) as [string, string][]).toString();
   const drill = (extra: Record<string, string>) => router.push(`/events?${params(extra)}`);
@@ -42,37 +46,38 @@ export default function DashboardPage() {
   return (
     <>
       <PageHeader title="Executive dashboard" subtitle="Portfolio, market coverage and recent change across tracked exhibitions." crumbs={[{ label: "Dashboard" }]} />
-      <FilterBar onReset={reset}>
+      {!full && <div className="mb-4"><ComingSoonInline label="Date, sector, country and organiser filters with saved views" /></div>}
+      {full && <FilterBar onReset={reset}>
         <DateRangeFields from={f.from} to={f.to} onChange={setF} />
         <SectorSelect value={f.sector} onChange={(sector) => setF({ sector })} />
         <CountrySelect value={f.country} onChange={(country) => setF({ country })} />
         <OrganiserSelect value={f.organiser} onChange={(organiser) => setF({ organiser })} />
         <SavedViews module="dashboard" current={f} onApply={(v) => setF({ ...DEFAULTS, ...v })} />
-      </FilterBar>
+      </FilterBar>}
 
       <QueryState q={q} skeleton={<KpiSkeleton />}>
-        {({ data: d }) => (
+        {({ data: raw }) => { const d = adaptDashboard(raw) as Dashboard; return (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
-              <Kpi label="Verified events" value={num(d.kpis.verified_events)} icon={<CalendarRange className="h-4 w-4" />} tone="teal"
-                hint={`of ${num(d.kpis.tracked_events)} tracked`} href={drillHref({ verification: "verified" })} />
+            <div className={full ? "grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6" : "grid grid-cols-2 gap-4 xl:grid-cols-4"}>
+              {full && <Kpi label="Verified events" value={num(d.kpis.verified_events)} icon={<CalendarRange className="h-4 w-4" />} tone="teal"
+                hint={`of ${num(d.kpis.tracked_events)} tracked`} href={drillHref({ verification: "verified" })} />}
               <Kpi label="Tracked events" value={num(d.kpis.tracked_events)} icon={<Database className="h-4 w-4" />}
                 hint="Events Eventra monitors, not total market size" href={drillHref()} />
               <Kpi label="Monitored organisers" value={num(d.kpis.monitored_organisers)} icon={<Users className="h-4 w-4" />} href="/competitors" />
               <Kpi label="Upcoming (90 days)" value={num(d.kpis.upcoming_events)} icon={<CalendarClock className="h-4 w-4" />} href={drillHref({ status: "upcoming" })} />
               <Kpi label="Open alerts" value={num(d.kpis.open_alerts)} icon={<AlertTriangle className="h-4 w-4" />} tone={d.kpis.open_alerts ? "warn" : "neutral"} href="/alerts" />
-              <Kpi label="Data coverage" value={pct(d.kpis.coverage)} icon={<Gauge className="h-4 w-4" />} hint="Verified records with all required fields" />
+              {full && <Kpi label="Data coverage" value={pct(d.kpis.coverage)} icon={<Gauge className="h-4 w-4" />} hint="Verified records with all required fields" />}
             </div>
 
             <div className="grid gap-4 xl:grid-cols-12">
               <ChartCard className="xl:col-span-8" title="Tracked editions by month" subtitle="Verified vs all tracked editions, by start month"
                 rows={d.trend} columns={[{ key: "period", label: "Month" }, { key: "verified", label: "Verified", fmt: num }, { key: "tracked", label: "Tracked", fmt: num }]}>
-                <LineViz data={d.trend} x="period" series={[{ key: "verified", label: "Verified" }, { key: "tracked", label: "All tracked" }]} />
+                <LineViz data={d.trend} x="period" series={full ? [{ key: "verified", label: "Verified" }, { key: "tracked", label: "All tracked" }] : [{ key: "tracked", label: "Tracked editions" }]} />
               </ChartCard>
-              <ChartCard className="xl:col-span-4" title="By sector" subtitle="Click a bar to drill down" rows={d.by_sector}
+              {!full ? <div className="xl:col-span-4"><ComingSoonInline label="Sector breakdown" /></div> : <ChartCard className="xl:col-span-4" title="By sector" subtitle="Click a bar to drill down" rows={d.by_sector}
                 columns={[{ key: "sector", label: "Sector" }, { key: "count", label: "Editions", fmt: num }]}>
                 <BarViz horizontal data={d.by_sector} x="sector" series={[{ key: "count", label: "Editions" }]} onSelect={(r) => drill({ sector: r.sector_id })} />
-              </ChartCard>
+              </ChartCard>}
             </div>
 
             <div className="grid gap-4 xl:grid-cols-12">
@@ -82,7 +87,7 @@ export default function DashboardPage() {
                 <BarViz horizontal data={d.by_country.slice(0, 12).map((r) => ({ ...r, name: countryName(r.country) }))} x="name"
                   series={[{ key: "count", label: "Editions", color: "#2563EB" }]} onSelect={(r) => drill({ country: r.country })} />
               </ChartCard>
-              <Card className="xl:col-span-7">
+              {!full ? <div className="xl:col-span-7"><ComingSoonInline label="Portfolio comparison" /></div> : <Card className="xl:col-span-7">
                 <CardHeader title="Portfolio comparison" subtitle="Tracked portfolio per organiser for the current filters" actions={<Link href="/competitors/compare" className="link text-label">Compare in detail</Link>} />
                 {d.portfolio.length === 0 ? <EmptyState compact title="No organisers match" body="Clear filters to see the full portfolio." /> : (
                   <Table caption="Portfolio comparison">
@@ -100,7 +105,7 @@ export default function DashboardPage() {
                     </tbody>
                   </Table>
                 )}
-              </Card>
+              </Card>}
             </div>
 
             <div className="grid gap-4 xl:grid-cols-3">
@@ -119,7 +124,7 @@ export default function DashboardPage() {
                   </ul>
                 )}
               </Card>
-              <Card>
+              {!full ? <ComingSoonInline label="Recent changes" /> : <Card>
                 <CardHeader title="Recent changes" actions={<Link href="/review" className="link text-label">Review queue</Link>} />
                 {d.recent_changes.length === 0 ? <EmptyState compact title="No recent changes" body="Approved changes from sources and imports appear here." /> : (
                   <ul className="divide-y divide-line">
@@ -131,8 +136,8 @@ export default function DashboardPage() {
                     ))}
                   </ul>
                 )}
-              </Card>
-              <Card>
+              </Card>}
+              {!full ? <ComingSoonInline label="Recent alerts summary" /> : <Card>
                 <CardHeader title="Recent alerts" actions={<Link href="/alerts" className="link text-label">All alerts</Link>} />
                 {d.recent_alerts.length === 0 ? <EmptyState compact title="No alerts" body="Create a watchlist to get alerted on material changes." action={<Link href="/alerts?tab=watchlists" className="link">Create watchlist</Link>} /> : (
                   <ul className="divide-y divide-line">
@@ -147,11 +152,11 @@ export default function DashboardPage() {
                     ))}
                   </ul>
                 )}
-              </Card>
+              </Card>}
             </div>
             <Notice tone="blue">Counts are computed from published records in this workspace only. Unknown metrics are shown as “Unknown”, never zero.</Notice>
           </div>
-        )}
+        ); }}
       </QueryState>
     </>
   );

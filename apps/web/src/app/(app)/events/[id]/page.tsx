@@ -7,7 +7,9 @@ import { useEffect, useState } from "react";
 import {
   BookmarkButton, CommentsPanel, CreateTaskButton, DateCell, EvidenceList, RecordFlags, SourceLink, useSectors, type EvidenceRef,
 } from "@/components/domain";
+import { ComingSoonInline, Live } from "@/components/coming-soon";
 import { useToast } from "@/components/toast";
+import { adaptEventDetail } from "@/lib/adapters";
 import {
   Badge, Button, Card, CardHeader, Dialog, EmptyState, ErrorState, Field, Input, KeyValue, Notice, PageHeader, QueryState, Select,
   SkeletonRows, StatusBadge, Table, Tabs, Td, Textarea, Th, useDisclosure,
@@ -39,18 +41,19 @@ export default function EventDetailPage() {
   const sp = useSearchParams();
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("overview");
-  const q = useWsQuery<EventDetail>(`/events/${id}`);
+  const q = useWsQuery<any>(`/events/${id}`);
   const [editionId, setEditionId] = useState<string | null>(sp.get("edition"));
   const edit = useDisclosure();
   const { can } = useSession();
 
   useEffect(() => {
-    if (!editionId && q.data?.data.editions[0]) setEditionId(q.data.data.editions[0].id);
+    const eds = q.data ? adaptEventDetail(q.data.data).editions : [];
+    if (!editionId && eds[0]) setEditionId(eds[0].id);
   }, [q.data, editionId]);
 
   if (q.isLoading) return <SkeletonRows rows={8} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
-  const ev = q.data!.data;
+  const ev = adaptEventDetail(q.data!.data) as EventDetail & { legacy?: boolean; evidence?: EvidenceRef[]; history?: ChangeT[] };
   const ed = ev.editions.find((e) => e.id === editionId) ?? ev.editions[0];
 
   return (
@@ -60,10 +63,10 @@ export default function EventDetailPage() {
         title={<span className="flex flex-wrap items-center gap-2">{ev.name}<RecordFlags verification={ev.verification_status} synthetic={ev.synthetic} /></span>}
         subtitle={<>{ev.organiser.name ? <Link className="link" href={`/competitors/${ev.organiser.id}`}>{ev.organiser.name}</Link> : null}{ev.sector ? ` · ${ev.sector.name}` : ""}{ev.last_checked_at ? ` · checked ${relTime(ev.last_checked_at)}` : ""}</>}
         actions={<>
-          <BookmarkButton resourceType="event" resourceId={ev.id} label={ev.name} />
-          <CreateTaskButton resourceType="event" resourceId={ev.id} defaultTitle={`Verify ${ev.name}`} />
-          <Button onClick={() => router.push(`/events/compare?ids=${ev.id}`)}>Compare</Button>
-          {can("write") && <Button variant="primary" icon={<Pencil className="h-4 w-4" />} onClick={edit.onOpen}>Propose edit</Button>}
+          <Live feature="collab"><BookmarkButton resourceType="event" resourceId={ev.id} label={ev.name} />
+          <CreateTaskButton resourceType="event" resourceId={ev.id} defaultTitle={`Verify ${ev.name}`} /></Live>
+          <Live feature="events.compare"><Button onClick={() => router.push(`/events/compare?ids=${ev.id}`)}>Compare</Button></Live>
+          {can("write") && !ev.legacy && <Button variant="primary" icon={<Pencil className="h-4 w-4" />} onClick={edit.onOpen}>Propose edit</Button>}
         </>} />
 
       {ev.editions.length > 1 && (
@@ -121,7 +124,7 @@ export default function EventDetailPage() {
               )}
             </Card>
           </div>
-          <CommentsPanel resourceType="event" resourceId={ev.id} />
+          <Live feature="collab" fallback={<ComingSoonInline label="Comments" />}><CommentsPanel resourceType="event" resourceId={ev.id} /></Live>
         </div>
       )}
 
@@ -156,9 +159,9 @@ export default function EventDetailPage() {
         </Card>
       )}
 
-      {tab === "evidence" && <EvidenceTab eventId={ev.id} />}
-      {tab === "history" && <HistoryTab eventId={ev.id} />}
-      {tab === "conflicts" && <ConflictsTab eventId={ev.id} />}
+      {tab === "evidence" && (ev.legacy ? <Card><div className="p-4"><EvidenceList items={ev.evidence ?? []} /></div></Card> : <EvidenceTab eventId={ev.id} />)}
+      {tab === "history" && (ev.legacy ? <HistoryList items={ev.history ?? []} /> : <HistoryTab eventId={ev.id} />)}
+      {tab === "conflicts" && <Live feature="conflicts" fallback={<ComingSoonInline label="Conflict detection for this event" />}><ConflictsTab eventId={ev.id} /></Live>}
 
       <ProposeEditDialog open={edit.open} onClose={edit.onClose} ev={ev} ed={ed} />
     </>
@@ -172,12 +175,15 @@ function EvidenceTab({ eventId }: { eventId: string }) {
 
 function HistoryTab({ eventId }: { eventId: string }) {
   const q = useWsQuery<ChangeT[]>(`/events/${eventId}/history`);
+  return <QueryState q={q}>{(d) => <HistoryList items={d.data} />}</QueryState>;
+}
+
+function HistoryList({ items }: { items: ChangeT[] }) {
   return (
     <Card>
-      <QueryState q={q} isEmpty={(d) => d.data.length === 0} empty={<EmptyState compact title="No recorded changes" body="Approved changes are recorded here with before/after values and evidence." />}>
-        {(d) => (
+      {items.length === 0 ? <EmptyState compact title="No recorded changes" body="Approved changes are recorded here with before/after values and evidence." /> : (
           <ol className="divide-y divide-line">
-            {d.data.map((c) => (
+            {items.map((c) => (
               <li key={c.id} className="px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2 text-label text-muted"><span>{dateTime(c.created_at)}</span>{c.actor && <span>· {c.actor}</span>}{c.field && <Badge>{titleCase(c.field)}</Badge>}</div>
                 <p className="mt-1 text-body font-medium text-ink">{c.summary}</p>
@@ -191,8 +197,7 @@ function HistoryTab({ eventId }: { eventId: string }) {
               </li>
             ))}
           </ol>
-        )}
-      </QueryState>
+      )}
     </Card>
   );
 }

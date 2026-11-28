@@ -2,7 +2,7 @@
 
 import {
   Bell, BookOpenText, Bot, Building2, CalendarRange, ChartColumnBig, ChevronDown, ClipboardCheck, FileText, FlaskConical,
-  Globe2, LayoutDashboard, LineChart, LogOut, Menu, Radar, ScanText, Search, Settings, Swords, Target, Users, Workflow, X,
+  Globe2, LayoutDashboard, LineChart, ListChecks, LogOut, Menu, Radar, ScanText, Search, Settings, Swords, Target, Users, Workflow, X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -10,8 +10,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { request, wsPath } from "@/lib/api";
 import { initials, relTime } from "@/lib/format";
 import { useDebounced, useWsQuery } from "@/lib/hooks";
+import { featureForPath, useLiveFeatures } from "@/lib/features";
 import { useSession, type Cap } from "@/lib/session";
-import { Badge, Button, ErrorState, Spinner, StatusBadge, cx } from "./ui";
+import { Badge, ErrorState, Spinner, StatusBadge, cx } from "./ui";
 
 type NavItem = { href: string; label: string; icon: any; cap?: Cap };
 export const NAV: { group: string; items: NavItem[] }[] = [
@@ -37,6 +38,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { href: "/sources", label: "Data Sources", icon: Workflow },
     { href: "/review", label: "Review Queue", icon: ClipboardCheck, cap: "review" },
     { href: "/alerts", label: "Alerts", icon: Bell },
+    { href: "/jobs", label: "Jobs", icon: ListChecks },
   ] },
   { group: "Workspace", items: [
     { href: "/reports", label: "Reports", icon: FileText },
@@ -63,6 +65,7 @@ function Logo() {
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const path = usePathname();
   const { can } = useSession();
+  const live = useLiveFeatures();
   const unread = useWsQuery<{ unread: number }>("/alerts/summary", undefined, { refetchInterval: 60_000 });
   return (
     <div className="flex h-full flex-col bg-navy text-slate-300">
@@ -75,6 +78,8 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               {g.items.filter((i) => !i.cap || can(i.cap)).map((i) => {
                 const active = isActive(path, i.href);
                 const Icon = i.icon;
+                const fk = featureForPath(i.href)?.key;
+                const soon = !!fk && !live.has(fk);
                 return (
                   <li key={i.href}>
                     <Link href={i.href} onClick={onNavigate} aria-current={active ? "page" : undefined}
@@ -82,6 +87,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                         active ? "bg-white/10 font-medium text-white" : "hover:bg-white/5 hover:text-white")}>
                       <Icon className={cx("h-4 w-4 shrink-0", active ? "text-teal-100" : "text-slate-400")} aria-hidden />
                       <span className="flex-1 truncate">{i.label}</span>
+                      {soon && <span className="rounded bg-white/10 px-1.5 text-[10px] font-medium uppercase tracking-wide text-slate-400" title="Coming soon">Soon</span>}
                       {i.href === "/alerts" && (unread.data?.data?.unread ?? 0) > 0 && (
                         <span className="rounded-full bg-teal px-1.5 text-[11px] font-semibold text-white">{unread.data!.data.unread}</span>
                       )}

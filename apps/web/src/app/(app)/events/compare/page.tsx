@@ -87,8 +87,8 @@ export default function ComparePage() {
                     {d.metric_keys.map((m) => (
                       <Row key={m.key} label={`${m.label}${m.unit ? ` (${m.unit})` : ""}`} cells={d.events.map((e) => {
                         const v = e.metrics[m.key];
-                        if (!v || v.value === null) return <span className="text-muted">Unknown</span>;
-                        return <span><span className="tabular font-medium">{num(v.value)}</span>{v.unit && v.unit !== m.unit && <span className="ml-1 text-label text-warn">{v.unit}</span>}
+                        if (!v || v.value === null) return <span key={e.id} className="text-muted">Unknown</span>;
+                        return <span key={e.id}><span className="tabular font-medium">{num(v.value)}</span>{v.unit && v.unit !== m.unit && <span className="ml-1 text-label text-warn">{v.unit}</span>}
                           {v.period && <span className="block text-label text-muted">{v.period}</span>}
                           {v.source_url && <span className="block text-label"><SourceLink url={v.source_url}>source</SourceLink></span>}</span>;
                       })} />

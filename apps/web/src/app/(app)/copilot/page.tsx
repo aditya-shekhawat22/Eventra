@@ -3,7 +3,7 @@
 import { AlertTriangle, Bot, Database, Download, FileText, MessageSquarePlus, Paperclip, RotateCcw, Send, Square, Trash2, User, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { BarViz, ChartCard, LineViz } from "@/components/charts";
 import { CitationChip, CitationList, Markdown, type CitationRef } from "@/components/domain";
@@ -255,7 +255,7 @@ function ConvItem({ c, active, onOpen, onDeleted }: { c: Conv; active: boolean; 
 }
 
 function MessageView({ m, mode, onRetry, onFollowup }: { m: Msg; mode: Mode; onRetry?: () => void; onFollowup: (t: string) => void }) {
-  const cite = useMemo(() => (marker: string) => {
+  const cite = useCallback((marker: string) => {
     const idx = /^\d+$/.test(marker) ? Number(marker) - 1 : -1;
     const c = idx >= 0 ? m.citations[idx] : m.citations.find((x) => `c:${x.id}` === marker || x.marker === marker);
     return c ? <CitationChip c={c} n={c.marker ?? idx + 1} /> : null; // unknown markers render as plain text: never invent sources

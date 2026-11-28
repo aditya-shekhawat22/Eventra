@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-canvas text-body text-ink antialiased; font-feature-settings: "cv11", "ss01"; }
+  h1, h2, h3 { @apply text-ink; }
+  a { @apply text-inherit; }
+  :focus-visible { outline: none; }
+  ::selection { background: #c7e8eb; }
+}
+
+@layer utilities {
+  .focus-ring { @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-white; }
+  .link { @apply font-medium text-brand hover:underline focus-ring rounded; }
+  .tabular { font-variant-numeric: tabular-nums; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+/* Copilot / report markdown */
+.prose-er { @apply text-body leading-6 text-ink; }
+.prose-er p { @apply my-2; }
+.prose-er h1, .prose-er h2, .prose-er h3 { @apply mb-2 mt-4 font-semibold; }
+.prose-er h1 { @apply text-[18px]; }
+.prose-er h2 { @apply text-[16px]; }
+.prose-er h3 { @apply text-[14px]; }
+.prose-er ul { @apply my-2 list-disc pl-5; }
+.prose-er ol { @apply my-2 list-decimal pl-5; }
+.prose-er code { @apply rounded bg-canvas px-1 text-[13px]; }
+.prose-er table { @apply my-3 w-full border-collapse text-[13px]; }
+.prose-er th, .prose-er td { @apply border border-line px-2 py-1 text-left; }
+.prose-er th { @apply bg-canvas font-semibold; }
+
+.maplibregl-ctrl-attrib { font-size: 11px; }

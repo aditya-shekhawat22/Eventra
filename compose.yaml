@@ -1,0 +1,80 @@
+name: eventra
+
+x-python: &python
+  image: eventra-python:local
+  env_file: .env
+  environment:
+    FIXTURES_DIR: /fixtures
+  volumes:
+    - ./fixtures:/fixtures:ro
+  depends_on:
+    db: { condition: service_healthy }
+    objectstore: { condition: service_healthy }
+
+services:
+  db:
+    build: ./infra/db
+    image: eventra-db:local
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-eventra}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-eventra}
+      POSTGRES_DB: ${POSTGRES_DB:-eventra}
+    ports: ["55433:5432"]
+    volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  objectstore:
+    # S3-compatible object store. MinIO images are no longer pullable from Docker Hub/quay,
+    # so SeaweedFS (Apache-2.0, multi-arch) provides the S3 API locally. Any S3 endpoint works.
+    image: chrislusf/seaweedfs:3.80
+    command: server -dir=/data -s3 -s3.port=9000 -s3.config=/etc/seaweedfs/s3.json -master.volumeSizeLimitMB=256 -volume.max=0
+    ports: ["9300:9000"]
+    volumes:
+      - objdata:/data
+      - ./infra/objectstore/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  api:
+    <<: *python
+    build: { context: ./services, dockerfile: api/Dockerfile }
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers"
+    ports: ["8300:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health/ready').status==200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  worker:
+    <<: *python
+    command: python -m worker.main
+    depends_on:
+      api: { condition: service_healthy }
+
+  web:
+    build: { context: ./apps/web }
+    image: eventra-web:local
+    environment:
+      API_INTERNAL_URL: http://api:8000
+    ports: ["3300:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+
+  ollama:
+    profiles: ["llm"]
+    image: ollama/ollama:0.5.4
+    ports: ["11434:11434"]
+    volumes: [ollama:/root/.ollama]
+
+volumes:
+  dbdata: {}
+  objdata: {}
+  ollama: {}

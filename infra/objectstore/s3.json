@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "eventra",
+      "credentials": [{ "accessKey": "eventra", "secretKey": "eventra-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
